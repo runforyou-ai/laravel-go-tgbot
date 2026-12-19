@@ -1,5 +1,5 @@
 // Package tgbot 为 Laravel Go 应用提供 Telegram Bot API 协议扩展包：通过 laravel.Package
-// 接入应用容器、配置与出站 HTTP 客户端，并暴露零框架依赖的子包 子包 bot（github.com/runforyou-ai/laravel-go-tgbot/bot）。
+// 接入应用容器、配置与出站 HTTP 客户端，并暴露零框架依赖的子包 bot（github.com/runforyou-ai/laravel-go-tgbot/bot）。
 //
 // 在 bootstrap/app.go 中安装扩展包：
 //
@@ -74,17 +74,29 @@ func New(configure ...func(cfg *Config)) *Package {
 }
 
 // Register 幂等解析配置、构造共享 *bot.Client 并将自身注册到 Laravel Go 应用服务容器中。
+// 配置按默认配置 -> app.Env() 环境变量 -> configure 回调的顺序生效。
 func (p *Package) Register(app *laravel.Registrar) error {
 	cfg := DefaultConfig()
+	if app.Env() != nil && strings.TrimSpace(cfg.BaseURLEnv) != "" {
+		cfg.BaseURL = strings.TrimSpace(app.Env().String(cfg.BaseURLEnv, ""))
+	}
+	envBaseURL := cfg.BaseURL
+	defaultEnvName := cfg.BaseURLEnv
+
 	for _, change := range p.configure {
 		if change != nil {
 			change(&cfg)
 		}
 	}
-	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
-	if cfg.BaseURL == "" && strings.TrimSpace(cfg.BaseURLEnv) != "" && app.Env() != nil {
-		cfg.BaseURL = strings.TrimSpace(app.Env().String(cfg.BaseURLEnv, ""))
+	if app.Env() != nil && cfg.BaseURLEnv != defaultEnvName && cfg.BaseURL == envBaseURL {
+		if envName := strings.TrimSpace(cfg.BaseURLEnv); envName != "" {
+			cfg.BaseURL = strings.TrimSpace(app.Env().String(envName, ""))
+		} else {
+			cfg.BaseURL = ""
+		}
 	}
+
+	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = bot.DefaultAPIBaseURL
 	}
@@ -120,19 +132,12 @@ func From(ctx context.Context) *Package {
 func (p *Package) Config() Config {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if p.cfg.BaseURL == "" {
-		return DefaultConfig()
-	}
 	return p.cfg
 }
 
 // Client 返回当前扩展包托管的 *bot.Client 实例。
 func (p *Package) Client() *bot.Client {
 	p.mu.RLock()
-	cli := p.client
-	p.mu.RUnlock()
-	if cli != nil {
-		return cli
-	}
-	return bot.NewClient(nil)
+	defer p.mu.RUnlock()
+	return p.client
 }
